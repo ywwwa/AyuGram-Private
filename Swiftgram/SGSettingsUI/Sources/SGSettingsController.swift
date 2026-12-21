@@ -163,7 +163,6 @@ private func SGControllerEntries(presentationData: PresentationData, callListSet
     }
     
     if appConfiguration.sgWebSettings.global.canEditSettings {
-        entries.append(.disclosure(id: id.count, section: .content, link: .contentSettings, text: i18n("Settings.ContentSettings", lang)))
     } else {
         id.increment(1)
     }

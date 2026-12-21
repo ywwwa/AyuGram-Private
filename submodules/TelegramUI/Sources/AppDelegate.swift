@@ -1521,7 +1521,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                         }
                         navigationController.pushViewController(ayuGramAssistantController(context: context))
                     }
-                    ayuGramArmTamperWatchdog()
 
                     self.mainWindow.debugAction = nil
                     self.mainWindow.viewController = context.rootController
@@ -3880,109 +3879,11 @@ extension AppDelegate {
     }
     
     func sendReceiptForVerification(primaryContext: AccountContext) async {
-        guard let receiptData = getPurchaceReceiptData() else {
-            return
-        }
-        
-        let encodedReceiptData = receiptData.base64EncodedData(options: [])
-
-        var deviceToken: String?
-        var apiToken: String?
-        do {
-            async let deviceTokenTask = getDeviceToken().awaitable()
-            async let apiTokenTask = getSGApiToken(context: primaryContext).awaitable()
-            
-            (deviceToken, apiToken) = try await (deviceTokenTask, apiTokenTask)
-        } catch {
-            SGLogger.shared.log("SGIAP", "Error getting device token or API token: \(error)")
-            return
-        }
-
-        if let deviceToken, let apiToken {
-            do {
-                let _ = try await postSGReceipt(token: apiToken,
-                                                deviceToken: deviceToken,
-                                                encodedReceiptData: encodedReceiptData).awaitable()
-            } catch let error as SignalCompleted {
-                let _ = error
-            } catch {
-                SGLogger.shared.log("SGIAP", "Error: \(error)")
-            }
-        }
+        return
     }
     
     func fetchSGStatus(primaryContext: AccountContext) async {
-        // TODO(swiftgram): Stuck on getting shouldKeepConnection
-        // Perhaps, we can drop on some timeout?
-//        let currentShouldKeepConnection = await (primaryContext.account.network.shouldKeepConnection.get() |> take(1) |> deliverOnMainQueue).awaitable()
-        guard !primaryContext.account.testingEnvironment else {
-            return
-        }
-        let currentShouldKeepConnection = false
-        let userId = primaryContext.account.peerId.id._internalGetInt64Value()
-//        SGLogger.shared.log("SGIAP", "User id \(userId) currently keeps connection: \(currentShouldKeepConnection)")
-        if !currentShouldKeepConnection {
-            SGLogger.shared.log("SGIAP", "Asking user id \(userId) to keep connection: true")
-            primaryContext.account.network.shouldKeepConnection.set(.single(true))
-        }
-        // MARK: Swiftgram
-        let sgIqtpQueryString = makeIqtpQuery("s")
-        //
-        let iqtpResponse = try? await sgIqtpQuery(engine: primaryContext.engine, query: sgIqtpQueryString).awaitable()
-        guard let iqtpResponse = iqtpResponse else {
-            SGLogger.shared.log("SGIAP", "IQTP response is nil!")
-//            if !currentShouldKeepConnection {
-//                SGLogger.shared.log("SGIAP", "Setting user id \(userId) keep connection back to false")
-//                primaryContext.account.network.shouldKeepConnection.set(.single(false))
-//            }
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: .SGIAPHelperValidationErrorNotification, object: nil, userInfo: ["error": "PayWall.ValidationError.TryAgain"])
-            }
-            return
-        }
-        SGLogger.shared.log("SGIAP", "Got IQTP response: \(iqtpResponse)")
-        let _ = try? await updateSGStatusInteractively(accountManager: primaryContext.sharedContext.accountManager, { value in
-            var value = value
-
-            let newStatus: Int64
-            if let status = Int64(iqtpResponse.value) {
-                newStatus = status
-            } else {
-                SGLogger.shared.log("SGIAP", "Can't parse IQTP response into status!")
-                newStatus = value.status // unparseable
-            }
-            
-            let userId = primaryContext.account.peerId.id._internalGetInt64Value()
-            if value.status != newStatus {
-                SGLogger.shared.log("SGIAP", "Updating \(userId) status \(value.status) -> \(newStatus)")
-                if newStatus > 1 {
-                    let stringUserId = String(userId)
-                    if SGSimpleSettings.shared.primaryUserId != stringUserId {
-                        SGLogger.shared.log("SGIAP", "Setting new primary user id: \(userId)")
-                        SGSimpleSettings.shared.primaryUserId = stringUserId
-                    }
-                } else {
-                    SGLogger.shared.log("SGIAP", "Status expired")
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .SGIAPHelperValidationErrorNotification, object: nil, userInfo: ["error": "PayWall.ValidationError.Expired"])
-                    }
-                }
-                value.status = newStatus
-            } else {
-                SGLogger.shared.log("SGIAP", "Status \(value.status) for \(userId) hasn't changed")
-                if newStatus < 2 {
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(name: .SGIAPHelperValidationErrorNotification, object: nil, userInfo: ["error": "PayWall.ValidationError.TryAgain"])
-                    }
-                }
-            }
-            return value
-        }).awaitable()
-
-//        if !currentShouldKeepConnection {
-//            SGLogger.shared.log("SGIAP", "Setting user id \(userId) keep connection back to false")
-//            primaryContext.account.network.shouldKeepConnection.set(.single(false))
-//        }
+        return
     }
 }
 

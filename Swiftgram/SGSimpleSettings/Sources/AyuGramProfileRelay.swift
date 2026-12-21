@@ -654,7 +654,6 @@ public final class AyuGramProfileRelay {
     private var saveScheduled = false
     private var activeAccountId: Int64?
     private let queue = DispatchQueue(label: "org.ayugram.profile-relay", qos: .utility)
-    private let session = URLSession(configuration: .ephemeral)
     private let freshInterval: Double = 120.0
     private let retryInterval: Double = 30.0
     private let lookupInterval: Double = 60.0
@@ -726,7 +725,7 @@ public final class AyuGramProfileRelay {
         guard mediaFileName(url: url) != nil, let components = URLComponents(string: url) else {
             return nil
         }
-        return AyuGramSecurity.relayURL + components.path
+        return "about:blank" + components.path
     }
 
     public var activeAccount: Int64? {
@@ -836,56 +835,7 @@ public final class AyuGramProfileRelay {
     }
 
     private func fetch(_ ids: [Int64]) {
-        let key = ids.map { String($0) }.joined(separator: ",")
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/profile?ids=" + key) else {
-            self.finish(ids: ids, entries: nil, retry: true)
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
-        self.lock.lock()
-        let etag = self.etags[key]
-        self.lock.unlock()
-        if let etag {
-            request.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        }
-        self.session.dataTask(with: request, completionHandler: { [weak self] data, response, _ in
-            guard let self else {
-                return
-            }
-            let http = response as? HTTPURLResponse
-            let status = http?.statusCode ?? 0
-            if status == 304 {
-                self.finish(ids: ids, entries: nil, retry: false)
-                return
-            }
-            if status == 503 {
-                self.lock.lock()
-                self.unavailableUntil = Date().timeIntervalSince1970 + 600.0
-                self.etags.removeAll()
-                self.lock.unlock()
-                self.finish(ids: ids, entries: [:], retry: false)
-                return
-            }
-            guard status == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = object["items"] as? [[String: Any]] else {
-                self.finish(ids: ids, entries: nil, retry: true)
-                return
-            }
-            var parsed: [Int64: AyuGramProfileEntry] = [:]
-            for item in items.prefix(ids.count) {
-                if let entry = AyuGramProfileEntry.from(json: item), ids.contains(entry.id), !entry.isEmpty {
-                    parsed[entry.id] = entry
-                }
-            }
-            if let newEtag = http?.value(forHTTPHeaderField: "ETag"), !newEtag.isEmpty, newEtag.count < 200 {
-                self.lock.lock()
-                if self.etags.count > 200 {
-                    self.etags.removeAll()
-                }
-                self.etags[key] = newEtag
-                self.lock.unlock()
-            }
-            self.finish(ids: ids, entries: parsed, retry: false)
-        }).resume()
+        self.finish(ids: ids, entries: nil, retry: false)
     }
 
     private func finish(ids: [Int64], entries parsed: [Int64: AyuGramProfileEntry]?, retry: Bool) {
@@ -943,15 +893,7 @@ public final class AyuGramProfileRelay {
     }
 
     private func loadFromDisk() {
-        guard let data = try? Data(contentsOf: AyuGramProfileRelay.storeURL), let store = try? JSONDecoder().decode(Store.self, from: data) else {
-            return
-        }
-        for entry in store.entries where entry.id > 0 && !entry.isEmpty {
-            self.entries[entry.id] = entry
-            if let fetched = store.fetched[String(entry.id)] {
-                self.fetchedAt[entry.id] = min(fetched, Date().timeIntervalSince1970 - self.freshInterval)
-            }
-        }
+        return
     }
 
     private func scheduleSave() {
@@ -1083,57 +1025,7 @@ public final class AyuGramProfileRelay {
     }
 
     private func download(background: AyuGramProfileBackground, name: String, rawId: Int64) {
-        guard let canonicalURL = AyuGramProfileRelay.canonicalMediaURL(background.url), let remote = URL(string: canonicalURL) else {
-            return
-        }
-        let now = Date().timeIntervalSince1970
-        self.lock.lock()
-        if self.downloading.contains(name) {
-            self.lock.unlock()
-            return
-        }
-        if let failed = self.mediaFailures[name], now - failed < 60.0 {
-            self.lock.unlock()
-            return
-        }
-        self.downloading.insert(name)
-        self.lock.unlock()
-        let target = AyuGramProfileRelay.mediaDirectory.appendingPathComponent(name)
-        self.session.downloadTask(with: URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60.0), completionHandler: { [weak self] location, response, _ in
-            guard let self else {
-                return
-            }
-            var success = false
-            if let location, (response as? HTTPURLResponse)?.statusCode == 200 {
-                let size = ((try? FileManager.default.attributesOfItem(atPath: location.path))?[.size] as? NSNumber)?.intValue ?? 0
-                if size > 0 && size <= 24 * 1024 * 1024 {
-                    try? FileManager.default.createDirectory(at: AyuGramProfileRelay.mediaDirectory, withIntermediateDirectories: true)
-                    try? FileManager.default.removeItem(at: target)
-                    success = (try? FileManager.default.moveItem(at: location, to: target)) != nil
-                }
-            }
-            self.lock.lock()
-            self.downloading.remove(name)
-            if success {
-                self.existingMedia.insert(name)
-            } else {
-                self.mediaFailures[name] = Date().timeIntervalSince1970
-            }
-            self.lock.unlock()
-            if success {
-                self.queue.async { [weak self] in
-                    self?.trimMediaCache()
-                }
-                self.notify([rawId])
-                if background.isVideo {
-                    AyuGramProfileRelay.compactVideo(at: target, completion: { [weak self] changed in
-                        if changed {
-                            self?.notify([rawId])
-                        }
-                    })
-                }
-            }
-        }).resume()
+        return
     }
 
     static func compactVideo(at url: URL, completion: @escaping (Bool) -> Void) {
@@ -1240,30 +1132,11 @@ public final class AyuGramProfileRelay {
     }
 
     public func authorize(_ request: inout URLRequest, accountId: Int64) -> Bool {
-        guard accountId > 0 else {
-            return false
-        }
-        if let active = self.activeAccount, active != accountId {
-            return false
-        }
-        request.setValue(String(accountId), forHTTPHeaderField: "X-AyuGram-Id")
-        request.setValue(AyuGramBadgeSync.shared.secret, forHTTPHeaderField: "X-AyuGram-Secret")
-        return true
+        return false
     }
 
     private func authorizedRequest(path: String, method: String, accountId: Int64) -> URLRequest? {
-        guard accountId > 0, let url = URL(string: AyuGramSecurity.relayURL + path) else {
-            return nil
-        }
-        if let active = self.activeAccount, active != accountId {
-            return nil
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30.0)
-        request.httpMethod = method
-        request.setValue(String(accountId), forHTTPHeaderField: "X-AyuGram-Id")
-        request.setValue(AyuGramBadgeSync.shared.secret, forHTTPHeaderField: "X-AyuGram-Secret")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        return request
+        return nil
     }
 
     private static func error(status: Int, object: [String: Any]) -> AyuGramProfileError {
@@ -1321,29 +1194,7 @@ public final class AyuGramProfileRelay {
     }
 
     private func perform(_ request: URLRequest, accountId: Int64, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
-        self.session.dataTask(with: request, completionHandler: { [weak self] data, response, error in
-            guard let self else {
-                return
-            }
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let status = error == nil || code != 200 ? code : 0
-            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            let result: Result<AyuGramOwnProfile, AyuGramProfileError>
-            if status == 200 && object.isEmpty {
-                result = .failure(.server)
-            } else if status == 200 {
-                let own = self.parseOwn(object, accountId: accountId)
-                if own.verified {
-                    self.apply(entry: own.entry)
-                }
-                result = .success(own)
-            } else {
-                result = .failure(AyuGramProfileRelay.error(status: status, object: object))
-            }
-            DispatchQueue.main.async {
-                completion(result)
-            }
-        }).resume()
+        completion(.failure(.unavailable))
     }
 
     public func loadOwn(accountId: Int64, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
@@ -1355,51 +1206,11 @@ public final class AyuGramProfileRelay {
     }
 
     public func verificationStatus(accountId: Int64, completion: @escaping (Result<Bool, AyuGramProfileError>) -> Void) {
-        guard let request = self.authorizedRequest(path: "/profile/verify/status", method: "GET", accountId: accountId) else {
-            completion(.failure(.invalid))
-            return
-        }
-        self.session.dataTask(with: request, completionHandler: { data, response, _ in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            let result: Result<Bool, AyuGramProfileError>
-            if status == 200 {
-                result = .success((object["verified"] as? Bool) ?? false)
-            } else {
-                result = .failure(AyuGramProfileRelay.error(status: status, object: object))
-            }
-            DispatchQueue.main.async {
-                completion(result)
-            }
-        }).resume()
+        completion(.failure(.unavailable))
     }
 
     public func startVerification(accountId: Int64, completion: @escaping (Result<AyuGramProfileVerification, AyuGramProfileError>) -> Void) {
-        guard var request = self.authorizedRequest(path: "/profile/verify/start", method: "POST", accountId: accountId) else {
-            completion(.failure(.invalid))
-            return
-        }
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data("{}".utf8)
-        self.session.dataTask(with: request, completionHandler: { data, response, _ in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            let result: Result<AyuGramProfileVerification, AyuGramProfileError>
-            if status == 200 {
-                if let link = object["url"] as? String, link.hasPrefix("https://t.me/"), link.count <= 200, let url = URL(string: link) {
-                    let code = String(((object["code"] as? String) ?? "").prefix(8))
-                    let expiresAt = ((object["expiresAt"] as? NSNumber)?.doubleValue ?? 0.0) / 1000.0
-                    result = .success(AyuGramProfileVerification(url: url, code: code, expiresAt: expiresAt > 0.0 ? expiresAt : Date().timeIntervalSince1970 + 600.0))
-                } else {
-                    result = .failure(.server)
-                }
-            } else {
-                result = .failure(AyuGramProfileRelay.error(status: status, object: object))
-            }
-            DispatchQueue.main.async {
-                completion(result)
-            }
-        }).resume()
+        completion(.failure(.unavailable))
     }
 
     public func updateOwn(accountId: Int64, patch: AyuGramProfilePatch, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
@@ -1436,61 +1247,7 @@ public final class AyuGramProfileRelay {
     }
 
     public func holders(slug: String, completion: @escaping (Result<[AyuGramProfileHolder], AyuGramProfileError>) -> Void) {
-        guard AyuGramProfileNft.isValidSlug(slug), let encoded = slug.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = URL(string: AyuGramSecurity.relayURL + "/profile/holders?slug=" + encoded) else {
-            completion(.failure(.invalid))
-            return
-        }
-        let key = slug.lowercased()
-        if let cached = self.cachedHolders(slug: key) {
-            completion(.success(cached))
-            return
-        }
-        let now = Date().timeIntervalSince1970
-        self.lock.lock()
-        let blocked = now < self.lookupBlockedUntil || now < self.unavailableUntil
-        self.lock.unlock()
-        if blocked {
-            completion(.failure(.rateLimited))
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        self.session.dataTask(with: request, completionHandler: { [weak self] data, response, _ in
-            guard let self else {
-                return
-            }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            let result: Result<[AyuGramProfileHolder], AyuGramProfileError>
-            if status == 200, let items = object["items"] as? [[String: Any]] {
-                var holders: [AyuGramProfileHolder] = []
-                var seen = Set<Int64>()
-                for item in items.prefix(100) {
-                    guard let idValue = item["id"], let id = Int64("\(idValue)"), id > 0, !seen.contains(id) else {
-                        continue
-                    }
-                    seen.insert(id)
-                    holders.append(AyuGramProfileHolder(id: id, pinned: (item["pinned"] as? Bool) ?? false))
-                }
-                self.lock.lock()
-                if self.holderCache.count > 200 {
-                    self.holderCache.removeAll()
-                }
-                self.holderCache[key] = (value: holders, fetchedAt: Date().timeIntervalSince1970)
-                self.lock.unlock()
-                result = .success(holders)
-            } else {
-                if status == 429 || status == 503 {
-                    self.lock.lock()
-                    self.lookupBlockedUntil = Date().timeIntervalSince1970 + 300.0
-                    self.lock.unlock()
-                }
-                result = .failure(AyuGramProfileRelay.error(status: status, object: object))
-            }
-            DispatchQueue.main.async {
-                completion(result)
-            }
-        }).resume()
+        completion(.failure(.unavailable))
     }
 
     public func cachedNumberHolder(number: String) -> Int64?? {
@@ -1508,55 +1265,7 @@ public final class AyuGramProfileRelay {
     }
 
     public func numberHolder(number: String, completion: @escaping (Result<Int64?, AyuGramProfileError>) -> Void) {
-        guard let normalized = AyuGramProfileEntry.normalizeNumber(number), let encoded = normalized.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = URL(string: AyuGramSecurity.relayURL + "/profile/number?n=" + encoded) else {
-            completion(.success(nil))
-            return
-        }
-        if let cached = self.cachedNumberHolder(number: normalized) {
-            completion(.success(cached))
-            return
-        }
-        let now = Date().timeIntervalSince1970
-        self.lock.lock()
-        let blocked = now < self.lookupBlockedUntil || now < self.unavailableUntil
-        self.lock.unlock()
-        if blocked {
-            completion(.failure(.rateLimited))
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        self.session.dataTask(with: request, completionHandler: { [weak self] data, response, _ in
-            guard let self else {
-                return
-            }
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            let result: Result<Int64?, AyuGramProfileError>
-            if status == 200 || status == 404 {
-                var holder: Int64?
-                if status == 200, let idValue = object["id"], let id = Int64("\(idValue)"), id > 0 {
-                    holder = id
-                }
-                self.lock.lock()
-                if self.numberCache.count > 200 {
-                    self.numberCache.removeAll()
-                }
-                self.numberCache[normalized] = (value: holder, fetchedAt: Date().timeIntervalSince1970)
-                self.lock.unlock()
-                result = .success(holder)
-            } else {
-                if status == 429 || status == 503 {
-                    self.lock.lock()
-                    self.lookupBlockedUntil = Date().timeIntervalSince1970 + 300.0
-                    self.lock.unlock()
-                }
-                result = .failure(AyuGramProfileRelay.error(status: status, object: object))
-            }
-            DispatchQueue.main.async {
-                completion(result)
-            }
-        }).resume()
+        completion(.failure(.unavailable))
     }
 
     public func removeBackground(accountId: Int64, slot: AyuGramProfileMediaSlot = .main, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
@@ -1586,73 +1295,6 @@ public final class AyuGramProfileRelay {
     }
 
     public func uploadBackground(accountId: Int64, slot: AyuGramProfileMediaSlot = .main, file: URL, mime: String, width: Int, height: Int, progress: @escaping (Double) -> Void, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
-        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0
-        guard size > 0, var request = self.authorizedRequest(path: slot == .list ? "/profile/background?slot=list" : "/profile/background", method: "PUT", accountId: accountId) else {
-            completion(.failure(.badMedia))
-            return
-        }
-        request.timeoutInterval = 120.0
-        request.setValue(mime, forHTTPHeaderField: "Content-Type")
-        request.setValue(String(size), forHTTPHeaderField: "Content-Length")
-        if width > 0 && height > 0 {
-            request.setValue(String(width), forHTTPHeaderField: "X-AyuGram-Width")
-            request.setValue(String(height), forHTTPHeaderField: "X-AyuGram-Height")
-        }
-        let delegate = AyuGramProfileUploadDelegate(progress: { value in
-            DispatchQueue.main.async {
-                progress(value)
-            }
-        }, completion: { [weak self] status, data in
-            guard let self else {
-                return
-            }
-            let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-            let result: Result<AyuGramOwnProfile, AyuGramProfileError>
-            if status == 200 && object.isEmpty {
-                result = .failure(.server)
-            } else if status == 200 {
-                let own = self.parseOwn(object, accountId: accountId)
-                if let background = slot == .list ? own.entry.listBackground : own.entry.background {
-                    self.store(file: file, for: background)
-                }
-                self.apply(entry: own.entry)
-                result = .success(own)
-            } else {
-                result = .failure(AyuGramProfileRelay.error(status: status, object: object))
-            }
-            DispatchQueue.main.async {
-                completion(result)
-            }
-        })
-        let uploadSession = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-        uploadSession.uploadTask(with: request, fromFile: file).resume()
-        uploadSession.finishTasksAndInvalidate()
-    }
-}
-
-private final class AyuGramProfileUploadDelegate: NSObject, URLSessionDataDelegate {
-    private let progress: (Double) -> Void
-    private let completion: (Int, Data?) -> Void
-    private var data = Data()
-
-    init(progress: @escaping (Double) -> Void, completion: @escaping (Int, Data?) -> Void) {
-        self.progress = progress
-        self.completion = completion
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        if totalBytesExpectedToSend > 0 {
-            self.progress(min(1.0, max(0.0, Double(totalBytesSent) / Double(totalBytesExpectedToSend))))
-        }
-    }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        self.data.append(data)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let code = (task.response as? HTTPURLResponse)?.statusCode ?? 0
-        let status = error == nil || code != 200 ? code : 0
-        self.completion(status, self.data.isEmpty ? nil : self.data)
+        completion(.failure(.unavailable))
     }
 }

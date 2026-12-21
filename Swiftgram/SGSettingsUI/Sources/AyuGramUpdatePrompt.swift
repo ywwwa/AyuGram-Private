@@ -146,21 +146,9 @@ func ayuGramUpdateAlert(context: AccountContext, info: AyuGramUpdateInfo) -> Vie
     ])
 }
 
-/// Called once the main interface is ready: checks for a newer build, which the chat
-/// list then announces; tapping the notice opens the update dialog.
+/// Called once the main interface is ready. Removes push subscriptions that older builds
+/// registered for the developer relay and asks for notification permission.
 public func ayuGramPresentUpdateIfNeeded(context: AccountContext) {
-    ayuGramStartSecurity(context: context)
-    AyuGramUpdates.presentUpdate = { [weak context] in
-        guard let context, let info = AyuGramUpdates.shared.availableUpdate else {
-            return
-        }
-        context.sharedContext.mainWindow?.present(ayuGramUpdateAlert(context: context, info: info), on: .root)
-    }
-    AyuGramUpdates.shared.check { _ in }
-    AyuGramPushRelay.renew(context: context)
-    AyuGramPluginManager.shared.start(context: context)
-    ayuGramBarkSetupHook = { context, present in
-        ayuGramSetUpBark(context: context, present: present)
-    }
+    ayuGramRemoveRelayPushSubscriptions(context: context)
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge], completionHandler: { _, _ in })
 }

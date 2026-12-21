@@ -168,68 +168,10 @@ public enum AyuGramLinkSafety {
     }
 
     public static func check(url: URL, completion: @escaping (_ dangerous: Bool, _ host: String) -> Void) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", let host = normalizedHost(url.host) else {
-            completion(false, url.host ?? "")
-            return
-        }
-        if !checkLinks || isTrusted(host: host) {
-            completion(false, host)
-            return
-        }
-        let hashes = candidateHosts(host).map(hash)
-        let now = CFAbsoluteTimeGetCurrent()
-        lock.lock()
-        let cached = verdicts[host]
-        lock.unlock()
-        if let cached, now - cached.1 < 15 * 60 {
-            completion(cached.0, host)
-            return
-        }
-        let prefixes = Set(hashes.map { String($0.prefix(8)) }).sorted().joined(separator: ",")
-        guard let request = URL(string: AyuGramSecurity.relayURL + "/links/check?p=" + prefixes) else {
-            completion(false, host)
-            return
-        }
-        var urlRequest = URLRequest(url: request, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2.5)
-        urlRequest.httpMethod = "GET"
-        URLSession.shared.dataTask(with: urlRequest, completionHandler: { data, response, _ in
-            var dangerous = false
-            var known = false
-            if (response as? HTTPURLResponse)?.statusCode == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let list = object["hashes"] as? [String] {
-                known = true
-                dangerous = hashes.contains(where: { list.contains($0) })
-            }
-            if known {
-                lock.lock()
-                verdicts[host] = (dangerous, CFAbsoluteTimeGetCurrent())
-                if verdicts.count > 2000 {
-                    verdicts.removeAll()
-                }
-                lock.unlock()
-            }
-            DispatchQueue.main.async {
-                completion(dangerous, host)
-            }
-        }).resume()
+        completion(false, url.host ?? "")
     }
 
     public static func currentAddress(completion: @escaping (_ ip: String, _ country: String) -> Void) {
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/links/ip") else {
-            completion("", "")
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10.0)
-        request.httpMethod = "GET"
-        URLSession.shared.dataTask(with: request, completionHandler: { data, response, _ in
-            var ip = ""
-            var country = ""
-            if (response as? HTTPURLResponse)?.statusCode == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                ip = object["ip"] as? String ?? ""
-                country = object["country"] as? String ?? ""
-            }
-            DispatchQueue.main.async {
-                completion(ip, country)
-            }
-        }).resume()
+        completion("", "")
     }
 }

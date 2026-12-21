@@ -1062,9 +1062,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 guard let context = arguments.context else {
                     return
                 }
-                ayuGramBarkSetupHook?(context, { controller in
-                    arguments.presentController(controller, nil)
-                })
+                let _ = context
             })
         case .testStickerImport:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Simulate Stickers Import", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
@@ -2121,7 +2119,6 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
     entries.append(.logsHeader(presentationData.theme))
     // MARK: Swiftgram
     entries.append(.SGDebug(presentationData.theme))
-    entries.append(.ayuBarkNotifications)
 
     entries.append(.sendLogs(presentationData.theme))
     if isMainApp {
